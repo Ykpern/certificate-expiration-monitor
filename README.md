@@ -1,128 +1,167 @@
 # Certificate Expiration Monitor
 
-Calculate certificate expiry status from an inventory of trusted metadata.
+[![Tests](https://github.com/Ykpern/certificate-expiration-monitor/actions/workflows/tests.yml/badge.svg)](https://github.com/Ykpern/certificate-expiration-monitor/actions/workflows/tests.yml)
 
-## Overview
+An expiry inventory is more useful when it communicates which renewals are overdue and which need planning. The project simulates these decisions from deliberately fixed certificate dates.
 
-- ISO timestamp parsing
-- Days remaining
-- Expired and soon-expiring classification
+## How it works
 
-## Architecture
+The inspector parses expiration timestamps relative to a supplied clock. Its report groups expiry states; the renewal planner computes a deadline by subtracting the configured threshold and orders records by remaining days so the earliest items appear first.
 
-A pure analysis function consumes certificate records and an explicit reference date, making reports reproducible.
+```mermaid
+flowchart TD
+    A["Certificate metadata and clock"]
+    B["Classify expiration state"]
+    C["Compute renewal deadlines"]
+    D["Ordered renewal inventory"]
+    A --> B
+    A --> C
+    B --> D
+    C --> D
+    D --> E["CLI or local HTTP response"]
+```
 
-The project is an independent, locally runnable engineering prototype. Its core logic is deliberately separated from the command-line demonstration to make it reusable from other Python code.
+The two branches use the same input. `renewal_planner.py` contributes its own findings to the report assembled by `certificate_report.py`, so the results can be inspected side by side.
 
 ## Getting started
 
-Requires Python 3.10+; uses the Python standard library unless otherwise noted. From the repository root:
+**Requirements:** Python 3.12 (CI version). The repository has no third-party package installation step.
 
 ```sh
-python certificate_inspector.py
+git clone https://github.com/Ykpern/certificate-expiration-monitor.git
+cd certificate-expiration-monitor
 ```
 
-## Project layout
-
-| File | Responsibility |
-|---|---|
-| `certificate_inspector.py` | Implementation and runnable demonstration |
-| `test_certificate_inspector.py` | Deterministic behavior and edge-case checks |
-| `README.md` | Documentation and usage |
-| `.github/workflows/tests.yml` | Automated validation |
-
-## Tests
-
-```sh
-python test_certificate_inspector.py
-```
-
-The tests check expected behavior against known inputs and do not require access to external services.
-
-## Engineering considerations
-
-Input inventory is supplied locally. This prototype does not scan third-party systems.
-
-## Extensions
-
-Potential next steps include larger datasets, stronger validation, observability and integration tests appropriate for a production deployment.
-
-## Advanced workflow
-
-Analyze an inventory at a reproducible reference time, group certificate status, and create a prioritized renewal schedule.
-
-The advanced workflow loads a structured scenario, executes the domain-specific pipeline, and returns a reproducible JSON report. It can be run independently of the original demonstration.
+Run the complete example without starting a server:
 
 ```sh
 python report_cli.py --input examples/scenario.json --output report.json
-python test_certificate_report.py
 ```
 
-### Extended structure
-
-| File | Responsibility |
-|---|---|
-| `certificate_report.py` | Domain-specific workflow and report logic |
-| `report_cli.py` | JSON scenario validation, CLI and atomic report writing |
-| `examples/scenario.json` | Reproducible input fixture |
-| `test_certificate_report.py` | Functional behavior, direct execution, CLI integration and malformed input tests |
-
-The scenario data is illustrative and can be changed locally. The original and extended test suites run independently in continuous integration.
-
-## Interactive development workbench
-
-Launch the local HTTP service to edit the scenario and view live execution results in a web interface.
-
-    python server.py --port 8000
-
-Open http://127.0.0.1:8000. The interface loads the sample scenario, validates JSON and invokes the domain-specific workflow through the local API. Results can be exported as JSON. The service binds to loopback and is intended for local development.
-
-### Local API
-
-| Method | Endpoint | Response |
-|---|---|---|
-| GET | /api/info | Project metadata |
-| GET | /api/scenario | Example input |
-| POST | /api/run | Workflow execution report |
-
-Integration verification: python test_server.py. The test starts an isolated local HTTP server, loads the frontend and scenario, submits a real workflow request, and checks invalid request handling.
-
-## Modular architecture and engineering analysis
-
-**Expiry-aware renewal schedule with overdue and deadline groups.** The domain-specific `renewal_planner.py` module operates on the scenario data independently of the original implementation. Its result is included under `engineering_analysis` in every CLI and HTTP report. The analysis is local and uses the synthetic demonstration inputs in `examples/scenario.json`.
-
-| Module | Responsibility |
-|---|---|
-| `certificate_inspector.py` | Core domain algorithms and models |
-| `certificate_report.py` | Scenario orchestration and combined report |
-| `renewal_planner.py` | Expiry-aware renewal schedule with overdue and deadline groups |
-| `report_cli.py` | Offline command-line execution |
-| `server.py` | Local HTTP API and web workbench |
-| `client.py` | HTTP client with structured errors and report output |
-| `test_certificate_inspector.py`, `test_certificate_report.py` | Core and scenario checks |
-| `test_renewal_planner.py` | New analysis, report integration and input immutability |
-| `test_server.py`, `test_client.py` | Real local HTTP integration tests |
-
-Run the complete scenario offline:
+For the interactive workbench, start the local service:
 
 ```sh
-python report_cli.py --input examples/scenario.json
+python server.py --port 8000
 ```
 
-Alternatively, start `python server.py --port 8000` in one terminal and run the client in another:
+Visit <http://127.0.0.1:8000>. The page loads a sample scenario, lets you edit its JSON, sends it to the local workflow and displays the returned report. Use the export feature to save a JSON result.
+
+## Input and sample results
+
+`now` fixes the reference time, `threshold` is a day count, and `certificates` contains names and `not_after` timestamps.
+
+| Field | Shape in the fixture |
+| --- | --- |
+| `now` | string |
+| `threshold` | integer |
+| `certificates` | array (3 items; object) |
+
+The shipped input in `examples/scenario.json` is reproduced below.
+
+```json
+{
+  "now": "2026-01-01T00:00:00Z",
+  "threshold": 30,
+  "certificates": [
+    {
+      "name": "old",
+      "not_after": "2025-12-31T00:00:00Z"
+    },
+    {
+      "name": "soon",
+      "not_after": "2026-01-15T00:00:00Z"
+    },
+    {
+      "name": "later",
+      "not_after": "2026-06-01T00:00:00Z"
+    }
+  ]
+}
+```
+
+### What to look for in the report
+
+The values below come from an actual local run of the shipped fixture. Arrays and long objects are summarized where necessary; the full command output contains every field. Timings, random IDs or platform-dependent measurements can vary.
+
+| Result field | Meaning | Sample result |
+| --- | --- | --- |
+| `counts` | Core expiry categories | `{"expired": 1, "expiring": 1, "ok": 1}` |
+| `engineering_analysis.immediate` | Renewals requiring immediate review | `2` |
+| `engineering_analysis.renewals` | Ordered dates and priority records | 3 items; first: `{"name": "old", "days_remaining": -1.0, "priority": "expired", "renew_by": "2025-12-01T00:00:00+00:00"}` |
+
+The `engineering_analysis` section comes from `renewal_planner.py`. It uses the assumptions described in the implementation notes above.
+
+### Experiment
+
+Move the reference date and observe an upcoming certificate transition to the overdue category.
+
+## Repository map
+
+| File or directory | Responsibility |
+| --- | --- |
+| [`certificate_inspector.py`](certificate_inspector.py) | Classify expiration state. |
+| [`certificate_report.py`](certificate_report.py) | Parse the current scenario and assemble the primary and independent reports. |
+| [`renewal_planner.py`](renewal_planner.py) | Compute renewal deadlines. |
+| [`examples/scenario.json`](examples/scenario.json) | Reproducible input used by the report and tests. |
+| `report_cli.py` | Offline JSON entry point, validation and optional atomic report output. |
+| `server.py` | Loopback HTTP API and static workbench assets. |
+| `client.py` | Local HTTP client with JSON responses and structured errors. |
+| `batch_runner.py` / `examples/batch.json` | Bounded concurrent execution and its runnable input. |
+| `dashboard/` | HTML, CSS and JavaScript for the scenario editor and report view. |
+| `test_*` | Standalone core tests plus scenario, analysis and integration verification. |
+| `.github/workflows/tests.yml` | CI commands for the repository. |
+
+## Local API and batch execution
+
+The service listens on loopback; it is for development rather than public deployment. While the server is running, the Python client can execute the same scenario through HTTP:
 
 ```sh
 python client.py --port 8000 --input examples/scenario.json --output report.json
 ```
 
-Run all tests with `python -m unittest discover` and the individual scripts listed in CI (the original assertion-based checks also run as standalone scripts).
+| Method | Endpoint | Behavior |
+| --- | --- | --- |
+| `GET` | `/api/info` | Project title and request-size metadata. |
+| `GET` | `/api/scenario` | Complete sample scenario. |
+| `POST` | `/api/run` | Accept one JSON scenario and return its report. |
+| `POST` | `/api/batch` | Accept `{ "items": [...], "workers": 2 }` and return ordered per-scenario results. |
 
-## Concurrent scenario batches
+Example of an equivalent request in PowerShell (with the server running):
 
-`batch_runner.py` executes a bounded batch of up to 16 scenarios with up to four workers. Results retain input order, each successful scenario has a canonical SHA-256 input fingerprint, and an invalid entry does not abort unrelated entries. Example:
+```powershell
+curl.exe -s -H "Content-Type: application/json" --data-binary "@examples/scenario.json" http://127.0.0.1:8000/api/run
+```
+
+Run several scenarios locally without HTTP:
 
 ```sh
 python batch_runner.py examples/batch.json --workers 2
 ```
 
-The local HTTP API also accepts `POST /api/batch` with `{"items": [...], "workers": 2}`. Each item has an `id` and a `scenario` object. The client exposes `ScenarioClient.batch(items, workers)`; `test_batch_runner.py` verifies both local execution and live HTTP transport. Inputs and reports are not persisted unless an output is explicitly requested.
+Each batch entry includes a unique ID and a scenario object. The batch runner accepts up to sixteen scenarios and four workers, preserves input order, isolates invalid entries and includes a SHA-256 fingerprint of each successful input. No report is written unless an output path is explicitly requested.
+
+## Tests
+
+The scenario and `renewal_planner.py` tests check sample-specific behavior, the merged report and preservation of the input. Server and client tests make real loopback HTTP requests; the batch tests cover bounded execution, order and failure isolation.
+
+A regression check from [`test_renewal_planner.py`](test_renewal_planner.py) pins the following sample expectations (excerpt):
+
+```python
+self.assertEqual(report['immediate'], 2)
+self.assertEqual(report['renewals'][0]['priority'], 'expired')
+```
+
+Run the same standalone test scripts configured in GitHub Actions:
+
+```sh
+python test_certificate_inspector.py
+python test_certificate_report.py
+python test_server.py
+python test_renewal_planner.py
+python test_client.py
+python test_batch_runner.py
+```
+
+## Scope and trade-offs
+
+The example uses supplied metadata; it does not discover live services, obtain certificates or renew them.
