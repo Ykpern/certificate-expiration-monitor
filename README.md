@@ -8,20 +8,27 @@ An expiry inventory is more useful when it communicates which renewals are overd
 
 The inspector parses expiration timestamps relative to a supplied clock. Its report groups expiry states; the renewal planner computes a deadline by subtracting the configured threshold and orders records by remaining days so the earliest items appear first.
 
+### Renewal priority calculation
+
+Each synthetic certificate is classified relative to the supplied clock and a renewal deadline, then the schedule is ordered by expiry proximity.
+
 ```mermaid
 flowchart TD
-    A["Certificate metadata and clock"]
-    B["Classify expiration state"]
-    C["Compute renewal deadlines"]
-    D["Ordered renewal inventory"]
-    A --> B
-    A --> C
-    B --> D
-    C --> D
-    D --> E["CLI or local HTTP response"]
+    A["Certificate dates and threshold"] --> B["Parse reference clock and expiry"]
+    B --> C["Calculate remaining days and renewal deadline"]
+    C --> D{"Expiry has passed?"}
+    D -->|Yes| E["Priority: expired"]
+    D -->|No| F{"Renewal deadline reached?"}
+    F -->|Yes| G["Priority: due"]
+    F -->|No| H["Priority: scheduled"]
+    E --> I["Append certificate renewal record"]
+    G --> I
+    H --> I
+    I --> J{"More certificates?"}
+    J -->|Yes| B
+    J -->|No| K["Sort by days remaining"]
+    K --> L["Renewal schedule and immediate count"]
 ```
-
-The two branches use the same input. `renewal_planner.py` contributes its own findings to the report assembled by `certificate_report.py`, so the results can be inspected side by side.
 
 ## Getting started
 
